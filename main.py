@@ -18,87 +18,79 @@ DEEP = 6000
 
 
 class Dead(set):
-    """item lists known to fail; seen: ways listed so far"""
+    """item lists known to fail; seen, calls: work so far; pairs: sums of two items, made when needed"""
     seen = calls = 0
+    pairs = None
 
 
-def count(dead, ways):
-    dead.seen += len(ways)
-    if dead.seen > ALL:
-        raise Long
-
-
-def exact(left, C, pairs, dead):
+def exact(left, C, dead):
     """Can the items in left (heaviest first) fill bins of C with nothing to spare?"""
-    a = left[0]
-    r = C - a
-    rest = left[1:]
-    if not r:
-        return not rest or exact(rest, C, pairs, dead)
     if left in dead:
         return False
-    low = left[-1]
-    if low * 12 < r:
-        raise Long
-    have = set(rest)
-    ways = []
-    if r in have:
-        ways.append((r,))
-    if r >= 2 * low:
-        ways += [(b, r - b) for b in have if r - b <= b and r - b in have]
-    if r >= 3 * low:
-        some = sorted(have, reverse=True)
-        for i, b in enumerate(some):
-            if b * (r // low) < r:
-                break
-            t = r - b
-            if t < 2 * low:
-                continue
-            if t <= 2 * b and t in pairs:
-                ways += [(b, c, t - c) for c in some[i:] if t - c <= c and t - c in have]
-            if len(ways) > MANY:
-                raise Long
-            if t >= 3 * low:
-                for c in some[i:]:
-                    if c * (t // low) < t:
-                        break
-                    u = t - c
-                    if u in pairs and u <= 2 * c:
-                        ways += [(b, c, d, u - d) for d in some if u - d <= d <= c and u - d in have]
-                    if u >= 3 * low:
-                        ways += deep((b, c), u, c, some, low, have, pairs, dead)
-    count(dead, ways)
-    for way in ways:
+    r = C - left[0]
+    rest = left[1:]
+    if not r:
+        return not rest or exact(rest, C, dead)
+    for way in partners(r, rest, dead):
         now = list(rest)
         try:
             for x in way:
                 now.remove(x)
-        except ValueError:
+        except ValueError:                  # an item taken twice
             continue
-        if not now or exact(tuple(now), C, pairs, dead):
+        if not now or exact(tuple(now), C, dead):
             return True
+        dead.seen += 1
+        if dead.seen > ALL:
+            raise Long
     dead.add(left)
     return False
 
 
-def deep(head, r, top, some, low, have, pairs, dead):
-    """All ways to go on from head with three or more items up to top that add up to r."""
-    ways = []
-    dead.calls += 1
-    if dead.calls > DEEP:
+def partners(r, rest, dead):
+    """The ways to add up to r with items of rest, one after the other."""
+    have = set(rest)
+    low = rest[-1] if rest else r + 1
+    if r in have:
+        yield r,
+    if r < 2 * low:
+        return
+    if low * 12 < r:
         raise Long
-    for d in some:
-        if d <= top:
-            if d * (r // low) < r:
-                break
-            u = r - d
-            if u in pairs and u <= 2 * d:
-                ways += [head + (d, e, u - e) for e in some if u - e <= e <= d and u - e in have]
-            if len(ways) > MANY:
+    for b in have:
+        if r - b <= b and r - b in have:
+            yield b, r - b
+    if r < 3 * low:
+        return
+    pairs = dead.pairs
+    if not pairs:
+        w = dead.items
+        pairs = dead.pairs = {a + b for i, a in enumerate(w) for b in w[:i]}
+
+    def more(r, some):
+        # three or more of some (heaviest first, no weight twice), the last two by the set of pairs
+        for b in [b for b in some if r - b in pairs]:
+            u = r - b
+            if u <= 2 * b:
+                for c in some:
+                    if c <= b:
+                        if u > 2 * c:
+                            break
+                        if u - c in have:
+                            yield b, c, u - c
+        if r >= 4 * low:
+            dead.calls += 1
+            if dead.calls > DEEP:
                 raise Long
-            if u >= 3 * low:
-                ways += deep(head + (d,), u, d, some, low, have, pairs, dead)
-    return ways
+            k = r // low
+            for i, b in enumerate(some):
+                if b * k < r:
+                    break
+                if r - b >= 3 * low:
+                    for way in more(r - b, some[i:]):
+                        yield b, *way
+
+    yield from more(r, sorted(have, reverse=True))
 
 
 def search(left, bins, spare, C, dead):
@@ -115,7 +107,6 @@ def search(left, bins, spare, C, dead):
     for x in rest[::-1]:
         tail.append(tail[-1] + x)
     tail.reverse()
-    ways = []
 
     def fill(k, room, way, skip, gap):
         # skip: smallest item passed over so far; gap: more room than this at the end and a
@@ -123,7 +114,7 @@ def search(left, bins, spare, C, dead):
         while k < n and room - tail[k] <= spare:
             x = rest[k]
             if x <= room:
-                fill(k + 1, room - x, way + (x,), skip, min(gap, skip - x))
+                yield from fill(k + 1, room - x, way + (x,), skip, min(gap, skip - x))
                 skip = x
                 k += 1
                 while k < n and rest[k] == x:
@@ -131,18 +122,28 @@ def search(left, bins, spare, C, dead):
             else:
                 k += 1
         if k == n and room <= spare and room < gap and room < skip:
-            ways.append((room, way))
-            if len(ways) > MANY:
-                raise Long
+            yield room, way
 
-    fill(0, r, (), C + 1, C + 1)
-    count(dead, ways)
-    ways.sort(key=lambda w: (w[0], len(w[1])))
-    for room, way in ways:
+    def go(room, way):
         now = list(rest)
         for x in way:
             now.remove(x)
-        if search(tuple(now), bins - 1, spare - room, C, dead):
+        return search(tuple(now), bins - 1, spare - room, C, dead)
+
+    share = 2 * spare // bins
+    ways = []
+    for way in fill(0, r, (), C + 1, C + 1):
+        dead.seen += 1
+        if dead.seen > ALL:
+            raise Long
+        if way[0] <= share:                 # tight enough: go on with it at once
+            if go(*way):
+                return True
+        else:
+            ways.append(way)
+    ways.sort(key=lambda w: (w[0], len(w[1])))
+    for way in ways:
+        if go(*way):
             return True
     dead.add(left)
     return False
@@ -188,45 +189,43 @@ def fewest(C, w):
     low = -(-total // C)
     if low * C == total:
         try:
-            fits = exact(tuple(w), C, {a + b for i, a in enumerate(w) for b in w[:i]}, Dead())
+            dead = Dead()
+            dead.items = w
+            fits = exact(tuple(w), C, dead)
         except Long:
             fits = plain(tuple(w), 0, C, set())
         if fits:
             return low
         low += 1
-    # first fit and best fit, heaviest first
-    best = len(w)
-    if low < best:
-        rooms = []
-        for x in w:
-            for i, r in enumerate(rooms):
-                if r >= x:
-                    rooms[i] = r - x
-                    break
-            else:
-                rooms.append(C - x)
-        best = len(rooms)
-        if low < best:
-            rooms = []
-            for x in w:
-                i = min([r for r in rooms if r >= x], default=-1)
-                if i < 0:
-                    rooms.append(C - x)
-                else:
-                    rooms[rooms.index(i)] = i - x
-            best = min(best, len(rooms))
-    if low < best:
-        # items over C - k go alone, those over C / 2 take one bin each, the rest down to k fill up
-        for k in {x for x in w if 2 * x <= C}:
-            big = [x for x in w if 2 * x > C]
-            mid = [x for x in big if x <= C - k]
-            over = sum([x for x in w if k <= x and 2 * x <= C]) + sum(mid) - len(mid) * C
-            n = len(big) - (-over // C if over > 0 else 0)
-            if n > low:
-                low = n
-        big = sum([2 * x > C for x in w])
-        if big > low:
-            low = big
+    # bounds: items over C / 2 lie apart; those of them that leave room for k or more take in
+    # what they can of the items from k up to C / 2, and the rest of these needs bins of its own
+    n = i = sum([2 * x > C for x in w])
+    if n > low:
+        low = n
+    over = most = 0
+    for k in w[n:]:
+        while i and w[i - 1] + k <= C:
+            i -= 1
+            over += w[i] - C
+        over += k
+        if over > most:
+            most = over
+    # no more than C // k items of k or more share a bin
+    for i, k in enumerate(w, 1):
+        if low * (C // k) < i:
+            low = -(-i // (C // k))
+    n -= -most // C
+    if n > low:
+        low = n
+    # best fit, heaviest first
+    rooms = []
+    for x in w:
+        i = min([r for r in rooms if r >= x], default=-1)
+        if i < 0:
+            rooms.append(C - x)
+        else:
+            rooms[rooms.index(i)] = i - x
+    best = len(rooms)
     while low < best:
         try:
             fits = search(tuple(w), low, low * C - total, C, Dead())
