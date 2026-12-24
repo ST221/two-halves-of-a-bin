@@ -3,7 +3,8 @@
 An instance whose total fills its bins to the last unit is settled by exact(): the bin of the
 heaviest item left must hit the capacity exactly, and all sums of two items are in a set, so
 three or four partners cost one or two loops. Every other instance gets a greedy packing and
-lower bounds, and search() closes what gap is left.
+lower bounds, and search() closes what gap is left. Where the ways to fill a bin are too many
+to go through like that, plain() decides with the same bins but nothing listed or looked up.
 """
 import os
 
@@ -12,9 +13,8 @@ class Long(Exception):
     """too many ways to list"""
 
 
-MANY = 100
-ALL = 800
-DEEP = 6000
+ALL = 800        # ways tried or listed in an instance before plain() takes over
+DEEP = 6000      # calls of more() before that
 
 
 class Dead(set):
@@ -23,14 +23,16 @@ class Dead(set):
     pairs = None
 
 
-def exact(left, C, dead):
+def exact(left, bins, C, dead):
     """Can the items in left (heaviest first) fill bins of C with nothing to spare?"""
+    if bins < 2:
+        return True
     if left in dead:
         return False
     r = C - left[0]
     rest = left[1:]
     if not r:
-        return not rest or exact(rest, C, dead)
+        return exact(rest, bins - 1, C, dead)
     for way in partners(r, rest, dead):
         now = list(rest)
         try:
@@ -38,7 +40,7 @@ def exact(left, C, dead):
                 now.remove(x)
         except ValueError:                  # an item taken twice
             continue
-        if not now or exact(tuple(now), C, dead):
+        if exact(tuple(now), bins - 1, C, dead):
             return True
         dead.seen += 1
         if dead.seen > ALL:
@@ -49,17 +51,18 @@ def exact(left, C, dead):
 
 def partners(r, rest, dead):
     """The ways to add up to r with items of rest, one after the other."""
-    have = set(rest)
-    low = rest[-1] if rest else r + 1
+    have = dead.have
+    low = rest[-1]
     if r in have:
         yield r,
     if r < 2 * low:
         return
     if low * 12 < r:
         raise Long
-    for b in have:
-        if r - b <= b and r - b in have:
-            yield b, r - b
+    if r <= 2 * rest[0]:
+        for b in rest:
+            if r - b <= b and r - b in have:
+                yield b, r - b
     if r < 3 * low:
         return
     pairs = dead.pairs
@@ -90,7 +93,7 @@ def partners(r, rest, dead):
                     for way in more(r - b, some[i:]):
                         yield b, *way
 
-    yield from more(r, sorted(have, reverse=True))
+    yield from more(r, rest if dead.differ else list(dict.fromkeys(rest)))
 
 
 def search(left, bins, spare, C, dead):
@@ -191,7 +194,9 @@ def fewest(C, w):
         try:
             dead = Dead()
             dead.items = w
-            fits = exact(tuple(w), C, dead)
+            dead.have = set(w)
+            dead.differ = len(dead.have) == len(w)
+            fits = exact(tuple(w), low, C, dead)
         except Long:
             fits = plain(tuple(w), 0, C, set())
         if fits:
