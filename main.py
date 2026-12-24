@@ -53,13 +53,15 @@ def exact(C, w, bins):
             for b in rest:
                 if r - b <= b and r - b in have:
                     yield b, r - b
-        if r >= 3 * low:
+        three = sum(rest[-3:])              # the least that three partners can weigh, and four
+        if r >= three:
+            four = three + sum(rest[-4:-3])
             if not pairs:
                 pairs.update([a + b for i, a in enumerate(w) for b in w[:i]])
             some = rest if len(have) == len(w) else list(dict.fromkeys(rest))
-            yield from more(r, some, [b for b in some if r - b in pairs], rest, low)
+            yield from more(r, some, [b for b in some if r - b in pairs], rest, three, four)
 
-    def more(r, some, near, rest, low):
+    def more(r, some, near, rest, three, four):
         # three or more of some (heaviest first, no weight twice), the last two by the set of
         # pairs; near: the items that leave the sum of a pair
         nonlocal work
@@ -75,17 +77,17 @@ def exact(C, w, bins):
         work += 1
         if work > 6400:
             raise Long
-        if r >= 4 * low:
-            k = r // low
+        if r >= four:
+            k = 4 + (r - four) // rest[-5:][0]  # no more partners than this
             for i, b in enumerate(some):
                 if b * k < r:
                     break
                 t = r - b
-                if t >= 3 * low:
+                if t >= three:
                     few = some[i:]
                     near = [c for c in few if t - c in pairs]
-                    if near or t >= 4 * low:
-                        for way in more(t, few, near, rest, low):
+                    if near or t >= four:
+                        for way in more(t, few, near, rest, three, four):
                             yield b, *way
 
     return fill(tuple(w), bins)
@@ -110,6 +112,10 @@ def hard(C, w, total, low, best):
     for i, k in enumerate(w, 1):
         if low * (C // k) < i:
             low = -(-i // (C // k))
+    if low < best and len(set(w)) < 5:
+        if 'counted' not in globals():
+            exec(FEW, globals())
+        return counted(C, w, total, low, best)
     while low < best:
         try:
             fits = search(tuple(w), low, low * C - total, C, {None: 0})
@@ -170,6 +176,52 @@ def search(left, bins, spare, C, dead):
             return True
     dead[left] = spare
     return False
+'''
+
+FEW = '''
+def counted(C, w, total, low, best):
+    """The fewest bins, from low to best, where there are four weights at most: a state is how
+    many items of each weight are left, and the next bin holds the heaviest of them."""
+    weights = p, q, r, s = (sorted(set(w), reverse=True) + [C + 1] * 3)[:4]
+    many = na, nb, nc, nd = [w.count(x) for x in weights]
+    # the fillings, by the heaviest weight in them, that leave no room for one more item of that
+    # weight or a lighter one; a bin that asks for more items than are left takes what there is
+    fillings = [], [], [], []
+    for a in range(min(na, C // p) + 1):
+        for b in range(min(nb, (C - a * p) // q) + 1):
+            for c in range(min(nc, (C - a * p - b * q) // r) + 1):
+                room = C - a * p - b * q - c * r
+                d = min(nd, room // s)
+                room -= d * s
+                top = 0 if a else 1 if b else 2 if c else 3
+                if ((a == na or room < p or top > 0) and (b == nb or room < q or top > 1)
+                        and (c == nc or room < r or top > 2)):
+                    fillings[top].append((room, a, b, c, d))
+    for ways in fillings:
+        ways.sort(reverse=True)             # the tightest goes on the stack last and is tried first
+    while low < best:
+        spare = low * C - total
+        ways0, ways1, ways2, ways3 = [[f[1:] for f in ways if f[0] <= spare] for ways in fillings]
+        stack = [(low * C - C, *many)]
+        seen = set()
+        while stack:
+            state = stack.pop()
+            if state in seen:
+                continue
+            seen.add(state)
+            space, a, b, c, d = state       # space: what the bins after the next one can hold
+            for i, j, k, l in ways0 if a else ways1 if b else ways2 if c else ways3:
+                i = a - i if a > i else 0
+                j = b - j if b > j else 0
+                k = c - k if c > k else 0
+                l = d - l if d > l else 0
+                left = i * p + j * q + k * r + l * s
+                if not left:
+                    return low
+                if left <= space:
+                    stack.append((space - C, i, j, k, l))
+        low += 1
+    return low
 '''
 
 PLAIN = '''
