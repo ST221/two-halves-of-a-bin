@@ -9,85 +9,86 @@ first needed, because most batches do without it and Python compiles this file o
 import os
 
 
-class Long(Exception):
-    """too much work for a search that lists its ways: plain() in HARD takes over"""
+Long = OverflowError                        # too much work for a search that lists its ways: plain() takes over
 
 
-class Dead(dict):
-    """item lists that failed -> units to spare; seen, calls: work so far; pairs: sums of two"""
-    seen = calls = 0
-    pairs = None
+def exact(C, w, bins):
+    """Can the items in w (heaviest first) fill the bins of C with nothing to spare?"""
+    have = set(w)
+    pairs = set()                           # the sums of two items, made when first needed
+    dead = set()                            # item lists that failed
+    work = 0
 
-
-def exact(left, bins, C, dead):
-    """Can the items in left (heaviest first) fill the bins of C with nothing to spare?"""
-    if bins < 2:
-        return True
-    if left in dead:
-        return False
-    r = C - left[0]
-    rest = left[1:]
-    if not r:
-        return exact(rest, bins - 1, C, dead)
-    for way in partners(r, rest, dead):
-        now = list(rest)
-        try:
-            for x in way:
-                now.remove(x)
-        except ValueError:                  # an item taken twice, or used up before
-            continue
-        if exact(tuple(now), bins - 1, C, dead):
+    def fill(left, bins):
+        nonlocal work
+        if bins < 2:
             return True
-        dead.seen += 1
-        if dead.seen > 800:
+        if left in dead:
+            return False
+        r = C - left[0]
+        rest = left[1:]
+        for way in partners(r, rest) if r else [()]:
+            now = list(rest)
+            try:
+                for x in way:
+                    now.remove(x)
+            except ValueError:              # an item taken twice, or used up before
+                continue
+            if fill(tuple(now), bins - 1):
+                return True
+            work += 8
+            if work > 6400:
+                raise Long
+        dead.add(left)
+        return False
+
+    def partners(r, rest):
+        # the ways to add up to r with items of rest, one after the other
+        low = rest[-1]
+        if r in have:
+            yield r,
+        if low * 12 < r:
             raise Long
-    dead[left] = 0
-    return False
+        if 2 * low <= r <= 2 * rest[0]:
+            for b in rest:
+                if r - b <= b and r - b in have:
+                    yield b, r - b
+        if r >= 3 * low:
+            if not pairs:
+                pairs.update([a + b for i, a in enumerate(w) for b in w[:i]])
+            some = rest if len(have) == len(w) else list(dict.fromkeys(rest))
+            yield from more(r, some, [b for b in some if r - b in pairs], rest, low)
 
-
-def partners(r, rest, dead):
-    """The ways to add up to r with items of rest, one after the other."""
-    have = dead.have
-    low = rest[-1]
-    if r in have:
-        yield r,
-    if low * 12 < r:
-        raise Long
-    if 2 * low <= r <= 2 * rest[0]:
-        for b in rest:
-            if r - b <= b and r - b in have:
-                yield b, r - b
-    if r < 3 * low:
-        return
-    pairs = dead.pairs
-    if not pairs:
-        w = dead.items
-        pairs = dead.pairs = {a + b for i, a in enumerate(w) for b in w[:i]}
-
-    def more(r, some):
-        # three or more of some (heaviest first, no weight twice), the last two by the set of pairs
-        for b in [b for b in some if r - b in pairs]:
+    def more(r, some, near, rest, low):
+        # three or more of some (heaviest first, no weight twice), the last two by the set of
+        # pairs; near: the items that leave the sum of a pair
+        nonlocal work
+        for b in near:
             u = r - b
             if u <= 2 * b:
                 for c in some:
                     if c <= b:
                         if u > 2 * c:
                             break
-                        if u - c in have:
+                        if u - c in have and u - c in rest:
                             yield b, c, u - c
+        work += 1
+        if work > 6400:
+            raise Long
         if r >= 4 * low:
-            dead.calls += 1
-            if dead.calls > 6000:
-                raise Long
             k = r // low
             for i, b in enumerate(some):
                 if b * k < r:
                     break
-                if r - b >= 3 * low:
-                    for way in more(r - b, some[i:]):
-                        yield b, *way
+                t = r - b
+                if t >= 3 * low:
+                    few = some[i:]
+                    near = [c for c in few if t - c in pairs]
+                    if near or t >= 4 * low:
+                        for way in more(t, few, near, rest, low):
+                            yield b, *way
 
-    yield from more(r, rest if dead.differ else list(dict.fromkeys(rest)))
+    return fill(tuple(w), bins)
 
 
 HARD = '''
@@ -111,7 +112,7 @@ def hard(C, w, total, low, best):
             low = -(-i // (C // k))
     while low < best:
         try:
-            fits = search(tuple(w), low, low * C - total, C, Dead())
+            fits = search(tuple(w), low, low * C - total, C, {None: 0})
         except Long:
             fits = plainly(tuple(w), low * C - total, C)
         if fits:
@@ -121,7 +122,8 @@ def hard(C, w, total, low, best):
 
 
 def search(left, bins, spare, C, dead):
-    """Can the items in left (heaviest first) go into so many bins, spare units left over in all?"""
+    """Can the items in left (heaviest first) go into so many bins, spare units left over in all?
+    dead: item lists that failed -> units to spare"""
     if bins < 2 or not left:
         return True
     if dead.get(left, -1) >= spare:
@@ -154,8 +156,8 @@ def search(left, bins, spare, C, dead):
     share = 2 * spare // bins
     ways = []
     for way in fill(0, C - left[0], bins * C - spare - left[0], (), C + 1, C + 1):
-        dead.seen += 1
-        if dead.seen > 800:
+        dead[None] += 1                     # ways gone through so far
+        if dead[None] > 800:
             raise Long
         if way[0] <= share:                 # tight enough: go on with it at once
             if go(*way):
@@ -217,12 +219,8 @@ def fewest(C, w):
     total = sum(w)
     low = -(-total // C)
     if low * C == total:
-        dead = Dead()
-        dead.items = w
-        dead.have = set(w)
-        dead.differ = len(dead.have) == len(w)
         try:
-            fits = exact(tuple(w), low, C, dead)
+            fits = exact(C, w, low)
         except Long:
             fits = plainly(tuple(w), 0, C)
         if fits:
