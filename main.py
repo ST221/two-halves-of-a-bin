@@ -17,8 +17,8 @@ ALL = 800        # ways tried or listed in an instance before plain() takes over
 DEEP = 6000      # calls of more() before that
 
 
-class Dead(set):
-    """item lists known to fail; seen, calls: work so far; pairs: sums of two items, made when needed"""
+class Dead(dict):
+    """item lists known to fail -> with how much to spare; seen, calls: work so far; pairs: sums of two items, made when needed"""
     seen = calls = 0
     pairs = None
 
@@ -45,7 +45,7 @@ def exact(left, bins, C, dead):
         dead.seen += 1
         if dead.seen > ALL:
             raise Long
-    dead.add(left)
+    dead[left] = 0
     return False
 
 
@@ -100,7 +100,7 @@ def search(left, bins, spare, C, dead):
     """Can the items in left (heaviest first) go into so many bins, spare units left over in all?"""
     if not left:
         return True
-    if left in dead:
+    if dead.get(left, -1) >= spare:
         return False
     a = left[0]
     rest = left[1:]
@@ -148,7 +148,7 @@ def search(left, bins, spare, C, dead):
     for way in ways:
         if go(*way):
             return True
-    dead.add(left)
+    dead[left] = spare
     return False
 
 
@@ -156,7 +156,7 @@ def plain(left, spare, C, dead):
     """search() without lists, for instances with too many ways: each bin found is followed at once."""
     if not left:
         return True
-    if left in dead:
+    if dead.get(left, -1) >= spare:
         return False
     rest = left[1:]
     n = len(rest)
@@ -182,7 +182,7 @@ def plain(left, spare, C, dead):
 
     if fill(0, C - left[0], (), C + 1, C + 1):
         return True
-    dead.add(left)
+    dead[left] = spare
     return False
 
 
@@ -198,7 +198,7 @@ def fewest(C, w):
             dead.differ = len(dead.have) == len(w)
             fits = exact(tuple(w), low, C, dead)
         except Long:
-            fits = plain(tuple(w), 0, C, set())
+            fits = plain(tuple(w), 0, C, {})
         if fits:
             return low
         low += 1
@@ -235,7 +235,7 @@ def fewest(C, w):
         try:
             fits = search(tuple(w), low, low * C - total, C, Dead())
         except Long:
-            fits = plain(tuple(w), low * C - total, C, set())
+            fits = plain(tuple(w), low * C - total, C, {})
         if fits:
             break
         low += 1
