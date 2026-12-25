@@ -75,6 +75,7 @@ def search(items, spare):
 
     def fill(i, room, way, most):
         # the bin holds the items at the places way; go on with items[:i], leaving most at the end
+        next(Steps)
         k = room // least
         skipped = C + C                     # the lightest item passed over so far
         while i and k and most >= 0:
@@ -112,6 +113,86 @@ def search(items, spare):
             return 1
     if len(Dead) < 99999:
         Dead[items] = spare
+'''
+
+
+PATIENT = '''
+def patient(items, C, low, high):
+    """The fewest bins, from low to high, where search() lost its way; heaviest item first here.
+    Stronger bounds, then tries of growing length, each second one without the rule on changing
+    places: that search is longer, but goes another way."""
+    for i, x in enumerate(items, 1):        # no more than C // x items of x or more share a bin
+        while C // x * low < i:
+            low += 1
+    # Martello and Toth: items over C - k lie alone, those over C / 2 apart, and what the rest of
+    # k or more does not find room for beside them needs bins of its own
+    for k in items:
+        if 2 * k <= C:
+            large = [x for x in items if 2 * x > C]
+            room = sum([C - x for x in large if x + k <= C])
+            small = sum([x for x in items if k <= x and 2 * x <= C])
+            low = max(low, len(large) + max(0, -((room - small) // C)))
+    steps = 10000
+    while low < high:
+        try:
+            if fits(items, C, low, steps):
+                break
+            low += 1
+        except StopIteration:
+            steps *= -2
+    return low
+
+
+def fits(items, C, bins, steps):
+    # do the items go into the bins? StopIteration: too many steps
+    dead = set()
+    count = iter(range(abs(steps)))
+
+    def rest(items, bins):
+        # a heaviest item with room for one more at most takes the heaviest that fits
+        items = [*items]
+        while items:
+            room = C - items[0]
+            if len(items) > 2 and room >= items[-1] + items[-2]:
+                break
+            del items[0]
+            bins -= 1
+            for x in items:
+                if x <= room:
+                    items.remove(x)
+                    break
+        if not items:
+            return bins >= 0
+        spare = bins * C - sum(items)
+        if spare < 0:
+            return False
+        key = bins, *items
+        if key in dead:
+            return False
+        if fill(items[1:], 0, C - items[0], spare + 1, bins - 1):
+            return True
+        if len(dead) < 200000:
+            dead.add(key)
+        return False
+
+    def fill(items, i, room, limit, bins):
+        # go on with this bin from item i; its room at the end must be under limit
+        next(count)
+        if not items or items[-1] > room:
+            return room < limit and rest(items, bins)
+        last = 0
+        heavier = 9 * C                     # the lightest item passed over
+        for i in range(i, len(items)):
+            x = items[i]
+            if x != last:
+                if x <= room and fill(items[:i] + items[i + 1:], i, room - x, min(limit, heavier - x), bins):
+                    return True
+                last = x
+                if steps > 0:
+                    heavier = x
+        return False
+
+    return rest(items, bins)
 '''
 
 
@@ -164,8 +245,14 @@ def fewest(capacity, items):
             if 'search' not in globals():
                 exec(SEARCH, globals())
             Dead = {}
-            if not search(hard, (bins - 1 - early) * C - total):
-                break
+            Steps = iter(range(1000))
+            try:
+                if not search(hard, (bins - 1 - early) * C - total):
+                    break
+            except StopIteration:
+                if 'patient' not in globals():
+                    exec(PATIENT, globals())
+                return early + patient(hard[::-1], C, max(low - early, -(-total // C)), bins - early)
             bins -= 1
     return bins
 
